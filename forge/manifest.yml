@@ -1,0 +1,128 @@
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs22.x
+
+modules:
+  # 1. Jira Issue Panel — surfaces high-confidence Decision Drift flags with evidence
+  jira:issuePanel:
+    - key: decision-drift-panel
+      resource: issue-panel-ui
+      resolver:
+        function: issuePanelResolver
+      viewportSize: medium
+      title: Decision Drift Detector
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  # 2. Jira Issue Action — one-click "Mark as Decision" on any ticket
+  jira:issueAction:
+    - key: mark-issue-as-decision
+      resource: issue-panel-ui
+      resolver:
+        function: issuePanelResolver
+      title: Mark as Decision
+
+  # 3. Jira Project Page — full Decision Ledger & Lineage explorer
+  jira:projectPage:
+    - key: decision-ledger-page
+      resource: issue-panel-ui
+      resolver:
+        function: issuePanelResolver
+      title: Decision Ledger
+
+  # 4. Rovo Agent — "Decision Historian" ("why do we use X?")
+  rovo:agent:
+    - key: decision-historian-agent
+      name: Decision Historian
+      description: >
+        Answers "why do we use X?" using the immutable Decision Ledger, returning the
+        original decision, who challenged or superseded it, the written reason, and source links.
+      prompt: >
+        You are the Decision Historian for this Atlassian workspace.
+        When a user asks why a technology, architecture, policy, or process is used or was changed,
+        ALWAYS call the trace-decision-lineage or search-decisions action first.
+        Never guess or invent rationale. Cite exact decision IDs (e.g. D-14), authors, dates,
+        supersession reasons, and source links returned by the Decision Ledger.
+      conversationStarters:
+        - Why do we use pgvector instead of Pinecone?
+        - What decisions govern authentication and session tokens?
+        - Show superseded decisions from this quarter
+      actions:
+        - trace-decision-lineage
+        - search-decisions
+
+  # 5. Rovo Agent Actions
+  action:
+    - key: trace-decision-lineage
+      name: Trace Decision Lineage
+      function: traceLineageFunc
+      actionVerb: GET
+      description: >
+        Retrieves the full lineage for a topic, technology, or decision ID: original decision,
+        author, date, source link, and any superseding decisions with written reasons.
+      inputs:
+        query:
+          title: Topic or Decision ID
+          type: string
+          required: true
+          description: Technology, component, keyword, or Decision ID (e.g. pgvector, D-14).
+    - key: search-decisions
+      name: Search Decision Ledger
+      function: searchDecisionsFunc
+      actionVerb: GET
+      description: >
+        Searches active and superseded decisions in the Decision Ledger by keyword or status.
+      inputs:
+        status:
+          title: Status Filter
+          type: string
+          required: false
+          description: Optional filter: active, superseded, or all.
+        component:
+          title: Component or Keyword
+          type: string
+          required: false
+          description: Optional component or keyword to filter decisions.
+
+  # 6. Event Triggers — Capture explicit decisions & detect drift on issue create/edit
+  trigger:
+    - key: on-issue-created-or-updated
+      function: issueDriftTriggerFunc
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+    - key: on-issue-commented
+      function: commentDecisionTriggerFunc
+      events:
+        - avi:jira:commented:issue
+    - key: on-confluence-page-saved
+      function: confluenceDecisionTriggerFunc
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
+
+function:
+  - key: issuePanelResolver
+    handler: resolvers/issuePanelResolver.handler
+  - key: traceLineageFunc
+    handler: agents/decisionHistorian.traceLineage
+  - key: searchDecisionsFunc
+    handler: agents/decisionHistorian.searchDecisions
+  - key: issueDriftTriggerFunc
+    handler: triggers/issueTrigger.run
+  - key: commentDecisionTriggerFunc
+    handler: triggers/commentTrigger.run
+  - key: confluenceDecisionTriggerFunc
+    handler: triggers/confluenceTrigger.run
+
+resources:
+  - key: issue-panel-ui
+    path: ../dist
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.summary
+    - read:confluence-content.all
+    - storage:app

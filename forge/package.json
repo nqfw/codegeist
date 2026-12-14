@@ -1,0 +1,18 @@
+{
+  "name": "decision-drift-detector-forge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Atlassian Forge app: Decision Drift Detector & Decision Ledger with Rovo Decision Historian",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@forge/api": "^5.0.0",
+    "@forge/resolver": "^1.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.0"
+  }
+}

@@ -5,7 +5,7 @@ import {
   JiraIssue,
   LineageNode,
   LineageTrace,
-} from './types.js';
+} from './types';
 
 const CONTRADICTION_VERBS = [
   'use',

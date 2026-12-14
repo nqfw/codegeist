@@ -1,4 +1,4 @@
-import { Decision } from '../domain/types.js';
+import { Decision } from '../domain/types';
 
 export interface TeamworkGraphEdge {
   decisionId: string;

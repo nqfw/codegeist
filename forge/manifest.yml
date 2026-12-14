@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/257ade9f-247b-469b-beb8-548bfb398234
   runtime:
     name: nodejs22.x
 
@@ -35,14 +35,16 @@ modules:
     - key: decision-historian-agent
       name: Decision Historian
       description: >
-        Answers "why do we use X?" using the immutable Decision Ledger, returning the
-        original decision, who challenged or superseded it, the written reason, and source links.
+        Answers "why do we use X?" using the immutable Decision Ledger,
+        returning the original decision, who challenged or superseded it, the
+        written reason, and source links.
       prompt: >
-        You are the Decision Historian for this Atlassian workspace.
-        When a user asks why a technology, architecture, policy, or process is used or was changed,
-        ALWAYS call the trace-decision-lineage or search-decisions action first.
-        Never guess or invent rationale. Cite exact decision IDs (e.g. D-14), authors, dates,
-        supersession reasons, and source links returned by the Decision Ledger.
+        You are the Decision Historian for this Atlassian workspace. When a user
+        asks why a technology, architecture, policy, or process is used or was
+        changed, ALWAYS call the trace-decision-lineage or search-decisions
+        action first. Never guess or invent rationale. Cite exact decision IDs
+        (e.g. D-14), authors, dates, supersession reasons, and source links
+        returned by the Decision Ledger.
       conversationStarters:
         - Why do we use pgvector instead of Pinecone?
         - What decisions govern authentication and session tokens?
@@ -58,8 +60,9 @@ modules:
       function: traceLineageFunc
       actionVerb: GET
       description: >
-        Retrieves the full lineage for a topic, technology, or decision ID: original decision,
-        author, date, source link, and any superseding decisions with written reasons.
+        Retrieves the full lineage for a topic, technology, or decision ID:
+        original decision, author, date, source link, and any superseding
+        decisions with written reasons.
       inputs:
         query:
           title: Topic or Decision ID
@@ -71,13 +74,14 @@ modules:
       function: searchDecisionsFunc
       actionVerb: GET
       description: >
-        Searches active and superseded decisions in the Decision Ledger by keyword or status.
+        Searches active and superseded decisions in the Decision Ledger by
+        keyword or status.
       inputs:
         status:
           title: Status Filter
           type: string
           required: false
-          description: Optional filter: active, superseded, or all.
+          description: "Optional filter: active, superseded, or all."
         component:
           title: Component or Keyword
           type: string
@@ -92,28 +96,28 @@ modules:
         - avi:jira:created:issue
         - avi:jira:updated:issue
     - key: on-issue-commented
-      function: commentDecisionTriggerFunc
+      function: commentTriggerFn
       events:
         - avi:jira:commented:issue
     - key: on-confluence-page-saved
-      function: confluenceDecisionTriggerFunc
+      function: confluenceTriggerFn
       events:
         - avi:confluence:created:page
         - avi:confluence:updated:page
 
-function:
-  - key: issuePanelResolver
-    handler: resolvers/issuePanelResolver.handler
-  - key: traceLineageFunc
-    handler: agents/decisionHistorian.traceLineage
-  - key: searchDecisionsFunc
-    handler: agents/decisionHistorian.searchDecisions
-  - key: issueDriftTriggerFunc
-    handler: triggers/issueTrigger.run
-  - key: commentDecisionTriggerFunc
-    handler: triggers/commentTrigger.run
-  - key: confluenceDecisionTriggerFunc
-    handler: triggers/confluenceTrigger.run
+  function:
+    - key: issuePanelResolver
+      handler: resolvers/issuePanelResolver.handler
+    - key: traceLineageFunc
+      handler: agents/decisionHistorian.traceLineage
+    - key: searchDecisionsFunc
+      handler: agents/decisionHistorian.searchDecisions
+    - key: issueDriftTriggerFunc
+      handler: triggers/issueTrigger.run
+    - key: commentTriggerFn
+      handler: triggers/commentTrigger.run
+    - key: confluenceTriggerFn
+      handler: triggers/confluenceTrigger.run
 
 resources:
   - key: issue-panel-ui

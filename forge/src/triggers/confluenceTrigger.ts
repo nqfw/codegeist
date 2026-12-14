@@ -1,10 +1,10 @@
-import { parseDecisionBlocks } from '../domain/driftEngine.js';
+import { parseDecisionBlocks } from '../domain/driftEngine';
 import {
   allocateDecisionId,
   getDecisions,
   saveDecisions,
-} from '../services/ledgerStore.js';
-import { syncDecisionToTeamworkGraph } from '../services/teamworkGraph.js';
+} from '../services/ledgerStore';
+import { syncDecisionToTeamworkGraph } from '../services/teamworkGraph';
 
 interface ConfluencePageEvent {
   content?: {

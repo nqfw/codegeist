@@ -2,16 +2,16 @@ import Resolver from '@forge/resolver';
 import {
   detectDriftForIssue,
   supersedeDecision,
-} from '../domain/driftEngine.js';
-import { Decision } from '../domain/types.js';
+} from '../domain/driftEngine';
+import { Decision } from '../domain/types';
 import {
   allocateDecisionId,
   getDecisions,
   getIssueFlags,
   saveDecisions,
   saveIssueFlags,
-} from '../services/ledgerStore.js';
-import { syncDecisionToTeamworkGraph } from '../services/teamworkGraph.js';
+} from '../services/ledgerStore';
+import { syncDecisionToTeamworkGraph } from '../services/teamworkGraph';
 
 const resolver = new Resolver();
 

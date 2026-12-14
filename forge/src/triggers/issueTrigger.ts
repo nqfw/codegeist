@@ -1,9 +1,9 @@
-import { detectDriftForIssue } from '../domain/driftEngine.js';
+import { detectDriftForIssue } from '../domain/driftEngine';
 import {
   getDecisions,
   getIssueFlags,
   saveIssueFlags,
-} from '../services/ledgerStore.js';
+} from '../services/ledgerStore';
 
 interface JiraIssueEvent {
   issue?: {

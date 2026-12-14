@@ -1,5 +1,5 @@
 import { storage } from '@forge/api';
-import { ConflictFlag, Decision } from '../domain/types.js';
+import { ConflictFlag, Decision } from '../domain/types';
 
 const DECISIONS_KEY = 'decision_ledger_v1';
 const FLAGS_PREFIX = 'issue_flags_v1:';

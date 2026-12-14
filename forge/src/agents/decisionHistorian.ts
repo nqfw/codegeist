@@ -1,5 +1,5 @@
-import { traceDecisionLineage } from '../domain/driftEngine.js';
-import { getDecisions } from '../services/ledgerStore.js';
+import { traceDecisionLineage } from '../domain/driftEngine';
+import { getDecisions } from '../services/ledgerStore';
 
 export async function traceLineage(payload: { query?: string }) {
   const query = payload.query?.trim() ?? '';

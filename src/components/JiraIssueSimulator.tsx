@@ -19,6 +19,7 @@ interface JiraIssueSimulatorProps {
   decisions: Decision[];
   flagsByIssue: Record<string, ConflictFlag[]>;
   selectedIssueKey: string;
+  isDemoMode: boolean;
   onSelectIssue: (key: string) => void;
   onCreateIssue: (issue: {
     key?: string;
@@ -48,6 +49,7 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
   issues,
   flagsByIssue,
   selectedIssueKey,
+  isDemoMode,
   onSelectIssue,
   onCreateIssue,
   onAddComment,
@@ -59,14 +61,14 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
   const [showNewForm, setShowNewForm] = useState(false);
   const [summary, setSummary] = useState('');
   const [description, setDescription] = useState('');
-  const [componentsText, setComponentsText] = useState('ai-search, rag');
+  const [componentsText, setComponentsText] = useState('');
+  const [reporterName, setReporterName] = useState('');
 
   const [commentBody, setCommentBody] = useState('');
   const [supersedeFlagId, setSupersedeFlagId] = useState<string | null>(null);
-  const [supersedeReason, setSupersedeReason] = useState(
-    'Exceeds 10M vector scale target; latency SLA requires dedicated managed vector index with SOC2 BAA.'
-  );
-  const [supersedeApproach, setSupersedeApproach] = useState('Pinecone Dedicated');
+  const [supersedeReason, setSupersedeReason] = useState('');
+  const [supersedeApproach, setSupersedeApproach] = useState('');
+  const [supersedeAuthor, setSupersedeAuthor] = useState('');
 
   const selectedIssue =
     issues.find((i) => i.key === selectedIssueKey) ?? issues[0];
@@ -84,10 +86,12 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
         .split(',')
         .map((c) => c.trim())
         .filter(Boolean),
-      reporter: 'Alex Rivera',
+      reporter: reporterName.trim() || 'Workspace User',
     });
     setSummary('');
     setDescription('');
+    setComponentsText('');
+    setReporterName('');
     setShowNewForm(false);
   };
 
@@ -103,7 +107,7 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedIssue || !commentBody.trim()) return;
-    onAddComment(selectedIssue.key, 'Alex Rivera', commentBody.trim());
+    onAddComment(selectedIssue.key, 'Workspace User', commentBody.trim());
     setCommentBody('');
   };
 
@@ -125,13 +129,15 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
             </button>
           </div>
 
-          <button
-            onClick={handleCreateDemoConflict}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4" />
-            Demo Step 2: Create Conflicting Ticket (ENG-429)
-          </button>
+          {isDemoMode && (
+            <button
+              onClick={handleCreateDemoConflict}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              Demo Step 2: Create Conflicting Ticket (ENG-429)
+            </button>
+          )}
 
           {showNewForm && (
             <form
@@ -158,6 +164,13 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
                 value={componentsText}
                 onChange={(e) => setComponentsText(e.target.value)}
                 placeholder="Components (comma-separated)"
+                className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <input
+                type="text"
+                value={reporterName}
+                onChange={(e) => setReporterName(e.target.value)}
+                placeholder="Reporter name"
                 className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <div className="flex justify-end gap-2">
@@ -413,9 +426,10 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
                             </label>
                             <input
                               type="text"
-                              value="Jordan Kim (Staff Eng)"
-                              readOnly
-                              className="w-full text-xs px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 text-slate-600"
+                              value={supersedeAuthor}
+                              onChange={(e) => setSupersedeAuthor(e.target.value)}
+                              placeholder="Your name"
+                              className="w-full text-xs px-2.5 py-1.5 rounded border border-slate-300"
                             />
                           </div>
                         </div>
@@ -448,10 +462,13 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
                                   reason: supersedeReason.trim(),
                                   newTitle: `Adopt ${supersedeApproach} (supersedes ${flag.decisionId})`,
                                   chosenApproach: supersedeApproach.trim(),
-                                  author: 'Jordan Kim',
+                                  author: supersedeAuthor.trim() || 'Workspace User',
                                 }
                               );
                               setSupersedeFlagId(null);
+                              setSupersedeReason('');
+                              setSupersedeApproach('');
+                              setSupersedeAuthor('');
                             }}
                             className="text-xs font-semibold px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
                           >
@@ -531,7 +548,19 @@ export const JiraIssueSimulator: React.FC<JiraIssueSimulatorProps> = ({
               </form>
             </div>
           </>
-        ) : null}
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2 shadow-sm">
+            <ShieldAlert className="w-8 h-8 text-slate-400 mx-auto" />
+            <p className="text-sm font-bold text-slate-800">
+              NO REAL DATA AVAILABLE — PLEASE UPLOAD A DATASET.
+            </p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Upload a CSV, XLSX, JSON, PDF, or ZIP dataset in the{' '}
+              <strong>Data Upload</strong> tab, sync from Jira Cloud, or
+              create a ticket using <strong>New Ticket</strong>.
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

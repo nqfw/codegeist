@@ -29,11 +29,9 @@ export const DecisionLedgerView: React.FC<DecisionLedgerViewProps> = ({
   );
   const [search, setSearch] = useState('');
   const [showCapture, setShowCapture] = useState(false);
-  const [rawBlock, setRawBlock] = useState(
-    'Decision: Use Terraform Cloud for all production AWS changes; do not apply manual console edits.'
-  );
-  const [owner, setOwner] = useState('Samira Chen');
-  const [componentsText, setComponentsText] = useState('infra, aws');
+  const [rawBlock, setRawBlock] = useState('');
+  const [owner, setOwner] = useState('');
+  const [componentsText, setComponentsText] = useState('');
 
   const filtered = decisions.filter((d) => {
     if (filterStatus !== 'all' && d.status !== filterStatus) return false;
@@ -115,7 +113,9 @@ export const DecisionLedgerView: React.FC<DecisionLedgerViewProps> = ({
             rows={3}
             value={rawBlock}
             onChange={(e) => setRawBlock(e.target.value)}
+            placeholder="Decision: Specify the architectural decision and any forbidden alternatives..."
             className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 font-mono"
+            required
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
@@ -152,7 +152,17 @@ export const DecisionLedgerView: React.FC<DecisionLedgerViewProps> = ({
       )}
 
       <div className="grid grid-cols-1 gap-4">
-        {filtered.map((d) => (
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2 shadow-sm">
+            <BookOpen className="w-8 h-8 text-slate-400 mx-auto" />
+            <p className="text-sm font-bold text-slate-800">
+              {decisions.length === 0
+                ? 'NO REAL DATA AVAILABLE — PLEASE UPLOAD A DATASET.'
+                : 'No decisions match your current filter.'}
+            </p>
+          </div>
+        ) : (
+          filtered.map((d) => (
           <div
             key={d.id}
             className={`bg-white border rounded-xl p-5 shadow-sm space-y-3 ${
@@ -217,18 +227,23 @@ export const DecisionLedgerView: React.FC<DecisionLedgerViewProps> = ({
                   </span>
                 ))}
               </div>
-              <a
-                href={d.sourceLink}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-blue-700 hover:underline font-medium"
-              >
-                {d.sourceLabel}
-                <ExternalLink className="w-3 h-3" />
-              </a>
+              {d.sourceLink && !d.sourceLink.startsWith('#') ? (
+                <a
+                  href={d.sourceLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-blue-700 hover:underline font-medium"
+                >
+                  {d.sourceLabel}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              ) : (
+                <span className="text-slate-500 font-medium">{d.sourceLabel}</span>
+              )}
             </div>
           </div>
-        ))}
+        ))
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Bot,
   ExternalLink,
@@ -6,10 +6,16 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
-import { Decision, LineageTrace, traceDecisionLineage } from '../domain/driftEngine';
+import { traceRovoLineageApi } from '../api/client';
+import {
+  Decision,
+  LineageTrace,
+  traceDecisionLineage,
+} from '../domain/driftEngine';
 
 interface RovoAgentPanelProps {
   decisions: Decision[];
+  isDemoMode: boolean;
 }
 
 interface AgentMessage {
@@ -17,44 +23,92 @@ interface AgentMessage {
   role: 'user' | 'rovo';
   text: string;
   trace?: LineageTrace;
+  modelUsed?: string;
+  methodology?: string;
+  groundedRecordCount?: number;
 }
 
-const SUGGESTED_QUESTIONS = [
-  'Why do we use pgvector instead of Pinecone?',
-  'Why do we use AWS SQS instead of Kafka?',
-  'Why do we store auth tokens in httpOnly cookies?',
-  'Trace D-14',
-];
-
-export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => {
+export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({
+  decisions,
+  isDemoMode,
+}) => {
   const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<AgentMessage[]>([
     {
       id: 'init-1',
       role: 'rovo',
-      text: 'Hi! I am Decision Historian, your Rovo Agent backed by the trace-decision-lineage Forge skill. Ask me "why do we use X?" to inspect the full decision lineage — original owner, date, challenges, and supersession reasons.',
+      text:
+        decisions.length === 0
+          ? 'NO REAL DATA AVAILABLE — PLEASE UPLOAD A DATASET. Once you upload or capture decisions, ask me "why do we use X?" to trace the real decision lineage.'
+          : 'Hi! I am Decision Historian, backed by the SQLite Decision Ledger. Ask me "why do we use X?" to inspect the recorded decision lineage — owner, date, challenges, and supersession reasons.',
     },
   ]);
 
-  const askQuestion = (question: string) => {
-    const q = question.trim();
-    if (!q) return;
+  const suggestedQuestions = useMemo(() => {
+    if (decisions.length === 0) return [];
+    return decisions.slice(0, 4).map((d) => `Trace ${d.id}: ${d.chosenApproach}`);
+  }, [decisions]);
 
-    const trace = traceDecisionLineage(q, decisions);
+  const askQuestion = async (question: string) => {
+    const q = question.trim();
+    if (!q || loading) return;
+
     const userMsg: AgentMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
       text: q,
     };
-    const rovoMsg: AgentMessage = {
-      id: `r-${Date.now() + 1}`,
-      role: 'rovo',
-      text: trace.summary,
-      trace,
-    };
-
-    setMessages((prev) => [...prev, userMsg, rovoMsg]);
+    setMessages((prev) => [...prev, userMsg]);
     setInput('');
+
+    if (isDemoMode) {
+      const trace = traceDecisionLineage(q, decisions);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `r-${Date.now() + 1}`,
+          role: 'rovo',
+          text: trace.summary,
+          trace,
+          modelUsed: 'deterministic-lineage-engine (demo)',
+          methodology: 'Client-side lineage traversal over demo dataset',
+          groundedRecordCount: trace.chain.length,
+        },
+      ]);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await traceRovoLineageApi(q);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `r-${Date.now() + 1}`,
+          role: 'rovo',
+          text: res.trace.summary,
+          trace: res.trace,
+          modelUsed: res.modelUsed,
+          methodology: res.methodology,
+          groundedRecordCount: res.groundedRecordCount,
+        },
+      ]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `r-${Date.now() + 1}`,
+          role: 'rovo',
+          text:
+            err instanceof Error
+              ? `Error querying Decision Ledger: ${err.message}`
+              : 'Failed to query Decision Ledger.',
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -69,9 +123,7 @@ export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => 
               Rovo Agent: Decision Historian
             </h2>
             <p className="text-xs text-slate-300">
-              Forge <code className="text-indigo-300">rovo:agent</code> +{' '}
-              <code className="text-indigo-300">trace-decision-lineage</code>{' '}
-              skill
+              Grounded in {decisions.length} Decision Ledger records
             </p>
           </div>
         </div>
@@ -82,17 +134,19 @@ export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => 
       </div>
 
       <div className="p-5 space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {SUGGESTED_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              onClick={() => askQuestion(q)}
-              className="text-xs px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-medium transition cursor-pointer"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
+        {suggestedQuestions.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {suggestedQuestions.map((q) => (
+              <button
+                key={q}
+                onClick={() => void askQuestion(q)}
+                className="text-xs px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-medium transition cursor-pointer"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="space-y-4 max-h-[480px] overflow-y-auto pr-1">
           {messages.map((msg) => (
@@ -109,7 +163,14 @@ export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => 
                     : 'bg-slate-50 border border-slate-200 text-slate-800'
                 }`}
               >
-                <p className="leading-relaxed">{msg.text}</p>
+                <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
+
+                {msg.modelUsed && (
+                  <div className="mt-2 text-[10px] text-slate-500 font-mono">
+                    Model: {msg.modelUsed} • Grounded records:{' '}
+                    {msg.groundedRecordCount ?? 0}
+                  </div>
+                )}
 
                 {msg.trace && msg.trace.chain.length > 0 && (
                   <div className="mt-4 pt-3 border-t border-slate-200 space-y-3">
@@ -157,15 +218,18 @@ export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => 
                               {node.decision.supersessionReason}
                             </p>
                           )}
-                        <a
-                          href={node.decision.sourceLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-blue-700 hover:underline font-medium"
-                        >
-                          {node.decision.sourceLabel}
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                        {node.decision.sourceLink &&
+                          !node.decision.sourceLink.startsWith('#') && (
+                            <a
+                              href={node.decision.sourceLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-blue-700 hover:underline font-medium"
+                            >
+                              {node.decision.sourceLabel}
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
                       </div>
                     ))}
                   </div>
@@ -178,7 +242,7 @@ export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            askQuestion(input);
+            void askQuestion(input);
           }}
           className="flex gap-2 pt-2 border-t border-slate-100"
         >
@@ -186,15 +250,16 @@ export const RovoAgentPanel: React.FC<RovoAgentPanelProps> = ({ decisions }) => 
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder='Ask Decision Historian: "Why do we use pgvector?"'
+            placeholder='Ask Decision Historian about your recorded decisions...'
             className="flex-1 text-sm px-3.5 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer"
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
-            Ask Rovo
+            {loading ? 'Tracing...' : 'Ask Rovo'}
           </button>
         </form>
       </div>

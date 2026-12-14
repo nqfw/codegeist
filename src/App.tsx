@@ -1,17 +1,28 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Bot,
   Boxes,
   Database,
   History,
-  RotateCcw,
+  Loader2,
   ShieldAlert,
   Ticket,
+  UploadCloud,
 } from 'lucide-react';
 import {
-  SEEDED_DECISIONS,
-  SEEDED_ISSUES,
-} from './data/seededDataset';
+  AppStatePayload,
+  DatasetMetadata,
+  ExternalSyncLog,
+  RealIssue,
+  addCommentApi,
+  captureDecisionBlockApi,
+  createIssueApi,
+  fetchAppState,
+  markIssueAsDecisionApi,
+  resolveFlagApi,
+} from './api/client';
+import { SEEDED_DECISIONS, SEEDED_ISSUES } from './data/seededDataset';
 import {
   ConflictFlag,
   Decision,
@@ -20,13 +31,14 @@ import {
   parseDecisionBlocks,
   supersedeDecision,
 } from './domain/driftEngine';
-import { JiraIssueSimulator } from './components/JiraIssueSimulator';
+import { DataUploadView } from './components/DataUploadView';
 import { DecisionLedgerView } from './components/DecisionLedgerView';
-import { RovoAgentPanel } from './components/RovoAgentPanel';
-import { QuarterReplayView } from './components/QuarterReplayView';
 import { ForgeArchitectureView } from './components/ForgeArchitectureView';
+import { JiraIssueSimulator } from './components/JiraIssueSimulator';
+import { QuarterReplayView } from './components/QuarterReplayView';
+import { RovoAgentPanel } from './components/RovoAgentPanel';
 
-type TabId = 'jira' | 'ledger' | 'rovo' | 'replay' | 'forge';
+type TabId = 'upload' | 'jira' | 'ledger' | 'rovo' | 'replay' | 'forge';
 
 function buildInitialFlags(
   issues: JiraIssue[],
@@ -40,150 +52,269 @@ function buildInitialFlags(
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('jira');
-  const [decisions, setDecisions] = useState<Decision[]>(SEEDED_DECISIONS);
-  const [issues, setIssues] = useState<JiraIssue[]>(SEEDED_ISSUES);
-  const [selectedIssueKey, setSelectedIssueKey] = useState<string>(
-    SEEDED_ISSUES[0].key
-  );
-  const [decisionCounter, setDecisionCounter] = useState<number>(15);
-  const [issueCounter, setIssueCounter] = useState<number>(430);
+  const [activeTab, setActiveTab] = useState<TabId>('upload');
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  // Real SQLite-backed state
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [issues, setIssues] = useState<RealIssue[]>([]);
   const [flagsByIssue, setFlagsByIssue] = useState<
     Record<string, ConflictFlag[]>
+  >({});
+  const [datasets, setDatasets] = useState<DatasetMetadata[]>([]);
+  const [externalSyncLogs, setExternalSyncLogs] = useState<ExternalSyncLog[]>(
+    []
+  );
+  const [integrations, setIntegrations] = useState<
+    AppStatePayload['integrations']
+  >({
+    geminiConfigured: false,
+    jiraConfigured: false,
+    jiraBaseUrl: null,
+  });
+
+  // Isolated developer demo state
+  const [demoDecisions, setDemoDecisions] =
+    useState<Decision[]>(SEEDED_DECISIONS);
+  const [demoIssues, setDemoIssues] = useState<RealIssue[]>(SEEDED_ISSUES);
+  const [demoFlagsByIssue, setDemoFlagsByIssue] = useState<
+    Record<string, ConflictFlag[]>
   >(() => buildInitialFlags(SEEDED_ISSUES, SEEDED_DECISIONS));
+  const [demoDecisionCounter, setDemoDecisionCounter] = useState<number>(15);
+  const [demoIssueCounter, setDemoIssueCounter] = useState<number>(430);
+
+  const [selectedIssueKey, setSelectedIssueKey] = useState<string>('');
+
+  const applyServerState = useCallback((state: AppStatePayload) => {
+    setDecisions(state.decisions);
+    setIssues(state.issues);
+    setFlagsByIssue(state.flagsByIssue);
+    setDatasets(state.datasets);
+    setExternalSyncLogs(state.externalSyncLogs);
+    setIntegrations(state.integrations);
+    setSelectedIssueKey((prev) =>
+      prev && state.issues.some((i) => i.key === prev)
+        ? prev
+        : state.issues[0]?.key ?? ''
+    );
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    fetchAppState()
+      .then((state) => {
+        if (!mounted) return;
+        applyServerState(state);
+        setApiError(null);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach backend API server'
+        );
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [applyServerState]);
+
+  const activeDecisions = isDemoMode ? demoDecisions : decisions;
+  const activeIssues = isDemoMode ? demoIssues : issues;
+  const activeFlagsByIssue = isDemoMode ? demoFlagsByIssue : flagsByIssue;
 
   const openFlagCount = useMemo(
     () =>
-      Object.values(flagsByIssue)
+      Object.values(activeFlagsByIssue)
         .flat()
         .filter((f) => f.status === 'open').length,
-    [flagsByIssue]
+    [activeFlagsByIssue]
   );
 
-  const handleResetDemo = () => {
-    setDecisions(SEEDED_DECISIONS);
-    setIssues(SEEDED_ISSUES);
-    setSelectedIssueKey(SEEDED_ISSUES[0].key);
-    setDecisionCounter(15);
-    setIssueCounter(430);
-    setFlagsByIssue(buildInitialFlags(SEEDED_ISSUES, SEEDED_DECISIONS));
+  const processedDatasets = useMemo(
+    () => datasets.filter((d) => d.status === 'processed'),
+    [datasets]
+  );
+
+  const toggleDemoMode = () => {
+    const next = !isDemoMode;
+    setIsDemoMode(next);
+    if (next) {
+      setDemoDecisions(SEEDED_DECISIONS);
+      setDemoIssues(SEEDED_ISSUES);
+      setDemoFlagsByIssue(buildInitialFlags(SEEDED_ISSUES, SEEDED_DECISIONS));
+      setSelectedIssueKey(SEEDED_ISSUES[0]?.key ?? '');
+    } else {
+      setSelectedIssueKey(issues[0]?.key ?? '');
+    }
   };
 
-  const handleCreateIssue = (input: {
+  const handleCreateIssue = async (input: {
     key?: string;
     summary: string;
     description: string;
     components: string[];
     reporter: string;
   }) => {
-    const key = input.key ?? `ENG-${issueCounter}`;
-    if (!input.key) setIssueCounter((c) => c + 1);
+    if (isDemoMode) {
+      const key = input.key ?? `ENG-${demoIssueCounter}`;
+      if (!input.key) setDemoIssueCounter((c) => c + 1);
+      const newIssue: RealIssue = {
+        key,
+        summary: input.summary,
+        description: input.description,
+        components: input.components,
+        reporter: input.reporter,
+        createdAt: new Date().toISOString().slice(0, 10),
+        status: 'Open',
+        comments: [],
+        isSeeded: true,
+      };
+      const detected = detectDriftForIssue(newIssue, demoDecisions);
+      setDemoIssues((prev) => [newIssue, ...prev]);
+      setDemoFlagsByIssue((prev) => ({ ...prev, [key]: detected }));
+      setSelectedIssueKey(key);
+      return;
+    }
 
-    const newIssue: JiraIssue = {
-      key,
-      summary: input.summary,
-      description: input.description,
-      components: input.components,
-      reporter: input.reporter,
-      createdAt: new Date().toISOString().slice(0, 10),
-      status: 'Open',
-      comments: [],
-    };
-
-    const detected = detectDriftForIssue(newIssue, decisions);
-    setIssues((prev) => [newIssue, ...prev]);
-    setFlagsByIssue((prev) => ({ ...prev, [key]: detected }));
-    setSelectedIssueKey(key);
-  };
-
-  const handleAddComment = (issueKey: string, author: string, body: string) => {
-    const today = new Date().toISOString().slice(0, 10);
-    setIssues((prev) =>
-      prev.map((issue) =>
-        issue.key === issueKey
-          ? {
-              ...issue,
-              comments: [
-                ...issue.comments,
-                {
-                  id: `c-${Date.now()}`,
-                  author,
-                  body,
-                  createdAt: today,
-                },
-              ],
-            }
-          : issue
-      )
-    );
-
-    const targetIssue = issues.find((i) => i.key === issueKey);
-    const nextId = `D-${decisionCounter}`;
-    const parsed = parseDecisionBlocks(body, {
-      nextId,
-      sourceType: 'jira-comment',
-      sourceLabel: `Jira ${issueKey} comment`,
-      sourceLink: `https://your-site.atlassian.net/browse/${issueKey}`,
-      owner: author,
-      date: today,
-      components: targetIssue?.components ?? [],
-    });
-
-    if (parsed.length > 0) {
-      setDecisionCounter((c) => c + parsed.length);
-      setDecisions((prev) => [...parsed, ...prev]);
+    try {
+      const res = await createIssueApi(input);
+      applyServerState(res.state);
+      setSelectedIssueKey(res.issue.key);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to create issue');
     }
   };
 
-  const handleMarkIssueAsDecision = (issue: JiraIssue) => {
-    const nextId = `D-${decisionCounter}`;
-    setDecisionCounter((c) => c + 1);
+  const handleAddComment = async (
+    issueKey: string,
+    author: string,
+    body: string
+  ) => {
+    if (isDemoMode) {
+      const today = new Date().toISOString().slice(0, 10);
+      setDemoIssues((prev) =>
+        prev.map((issue) =>
+          issue.key === issueKey
+            ? {
+                ...issue,
+                comments: [
+                  ...issue.comments,
+                  { id: `c-${Date.now()}`, author, body, createdAt: today },
+                ],
+              }
+            : issue
+        )
+      );
+      const targetIssue = demoIssues.find((i) => i.key === issueKey);
+      const parsed = parseDecisionBlocks(body, {
+        nextId: `D-${demoDecisionCounter}`,
+        sourceType: 'jira-comment',
+        sourceLabel: `Jira ${issueKey} comment`,
+        sourceLink: `#issue-${issueKey}`,
+        owner: author,
+        date: today,
+        components: targetIssue?.components ?? [],
+      });
+      if (parsed.length > 0) {
+        setDemoDecisionCounter((c) => c + parsed.length);
+        setDemoDecisions((prev) => [...parsed, ...prev]);
+      }
+      return;
+    }
 
-    const newDecision: Decision = {
-      id: nextId,
-      title: issue.summary,
-      text: `Decision: ${issue.summary}. ${issue.description}`,
-      sourceQuote: issue.description || issue.summary,
-      sourceType: 'jira-issue-action',
-      sourceLabel: `Jira ${issue.key} (Marked as Decision)`,
-      sourceLink: `https://your-site.atlassian.net/browse/${issue.key}`,
-      owner: issue.reporter,
-      date: new Date().toISOString().slice(0, 10),
-      status: 'active',
-      components: issue.components,
-      keywords: issue.summary
-        .toLowerCase()
-        .replace(/[^a-z0-9\s-]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length >= 4)
-        .slice(0, 10),
-      chosenApproach: issue.summary,
-      forbiddenAlternatives: [],
-    };
-
-    setDecisions((prev) => [newDecision, ...prev]);
-    setActiveTab('ledger');
+    try {
+      const res = await addCommentApi(issueKey, author, body);
+      applyServerState(res.state);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to add comment');
+    }
   };
 
-  const handleAmendTicket = (
+  const handleMarkIssueAsDecision = async (issue: JiraIssue) => {
+    if (isDemoMode) {
+      const nextId = `D-${demoDecisionCounter}`;
+      setDemoDecisionCounter((c) => c + 1);
+      const newDecision: Decision = {
+        id: nextId,
+        title: issue.summary,
+        text: `Decision: ${issue.summary}. ${issue.description}`,
+        sourceQuote: issue.description || issue.summary,
+        sourceType: 'jira-issue-action',
+        sourceLabel: `Jira ${issue.key} (Marked as Decision)`,
+        sourceLink: `#issue-${issue.key}`,
+        owner: issue.reporter,
+        date: new Date().toISOString().slice(0, 10),
+        status: 'active',
+        components: issue.components,
+        keywords: issue.summary
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 4)
+          .slice(0, 10),
+        chosenApproach: issue.summary,
+        forbiddenAlternatives: [],
+      };
+      setDemoDecisions((prev) => [newDecision, ...prev]);
+      setActiveTab('ledger');
+      return;
+    }
+
+    try {
+      const res = await markIssueAsDecisionApi(issue.key);
+      applyServerState(res.state);
+      setActiveTab('ledger');
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Failed to mark issue as decision'
+      );
+    }
+  };
+
+  const handleAmendTicket = async (
     issueKey: string,
     flagId: string,
     note: string
   ) => {
-    setIssues((prev) =>
-      prev.map((i) => (i.key === issueKey ? { ...i, status: 'Amended' } : i))
-    );
-    setFlagsByIssue((prev) => ({
-      ...prev,
-      [issueKey]: (prev[issueKey] ?? []).map((f) =>
-        f.id === flagId
-          ? { ...f, status: 'resolved-amended', resolutionNote: note }
-          : f
-      ),
-    }));
+    if (isDemoMode) {
+      setDemoIssues((prev) =>
+        prev.map((i) => (i.key === issueKey ? { ...i, status: 'Amended' } : i))
+      );
+      setDemoFlagsByIssue((prev) => ({
+        ...prev,
+        [issueKey]: (prev[issueKey] ?? []).map((f) =>
+          f.id === flagId
+            ? { ...f, status: 'resolved-amended', resolutionNote: note }
+            : f
+        ),
+      }));
+      return;
+    }
+
+    try {
+      const res = await resolveFlagApi(flagId, {
+        issueKey,
+        action: 'amend',
+        note,
+      });
+      applyServerState(res.state);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to amend ticket');
+    }
   };
 
-  const handleSupersedeDecision = (
+  const handleSupersedeDecision = async (
     issueKey: string,
     flagId: string,
     decisionId: string,
@@ -194,76 +325,115 @@ export default function App() {
       author: string;
     }
   ) => {
-    const newId = `D-${decisionCounter}`;
-    setDecisionCounter((c) => c + 1);
+    if (isDemoMode) {
+      const newId = `D-${demoDecisionCounter}`;
+      setDemoDecisionCounter((c) => c + 1);
+      const { decisions: updatedDecisions, created } = supersedeDecision(
+        demoDecisions,
+        decisionId,
+        {
+          newId,
+          newTitle: input.newTitle,
+          newText: `Decision: Adopt ${input.chosenApproach}. Reason: ${input.reason}`,
+          chosenApproach: input.chosenApproach,
+          forbiddenAlternatives: [],
+          reason: input.reason,
+          author: input.author,
+          date: new Date().toISOString().slice(0, 10),
+          sourceLink: `#issue-${issueKey}`,
+          sourceLabel: `Jira ${issueKey} (Supersession)`,
+        }
+      );
+      setDemoDecisions(updatedDecisions);
+      setDemoFlagsByIssue((prev) => ({
+        ...prev,
+        [issueKey]: (prev[issueKey] ?? []).map((f) =>
+          f.id === flagId
+            ? {
+                ...f,
+                status: 'resolved-superseded',
+                resolutionNote: `Superseded ${decisionId} -> ${created.id}: ${input.reason}`,
+              }
+            : f
+        ),
+      }));
+      return;
+    }
 
-    const { decisions: updatedDecisions, created } = supersedeDecision(
-      decisions,
-      decisionId,
-      {
-        newId,
-        newTitle: input.newTitle,
-        newText: `Decision: Adopt ${input.chosenApproach}. Reason: ${input.reason}`,
-        chosenApproach: input.chosenApproach,
-        forbiddenAlternatives: [],
-        reason: input.reason,
-        author: input.author,
-        date: new Date().toISOString().slice(0, 10),
-        sourceLink: `https://your-site.atlassian.net/browse/${issueKey}`,
-        sourceLabel: `Jira ${issueKey} (Supersession)`,
-      }
-    );
-
-    setDecisions(updatedDecisions);
-    setFlagsByIssue((prev) => ({
-      ...prev,
-      [issueKey]: (prev[issueKey] ?? []).map((f) =>
-        f.id === flagId
-          ? {
-              ...f,
-              status: 'resolved-superseded',
-              resolutionNote: `Superseded ${decisionId} -> ${created.id}: ${input.reason}`,
-            }
-          : f
-      ),
-    }));
+    try {
+      const res = await resolveFlagApi(flagId, {
+        issueKey,
+        action: 'supersede',
+        decisionId,
+        ...input,
+      });
+      applyServerState(res.state);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Failed to supersede decision'
+      );
+    }
   };
 
-  const handleDismissFlag = (issueKey: string, flagId: string) => {
-    setFlagsByIssue((prev) => ({
-      ...prev,
-      [issueKey]: (prev[issueKey] ?? []).map((f) =>
-        f.id === flagId
-          ? {
-              ...f,
-              status: 'dismissed',
-              resolutionNote: 'Dismissed by engineer',
-            }
-          : f
-      ),
-    }));
+  const handleDismissFlag = async (issueKey: string, flagId: string) => {
+    if (isDemoMode) {
+      setDemoFlagsByIssue((prev) => ({
+        ...prev,
+        [issueKey]: (prev[issueKey] ?? []).map((f) =>
+          f.id === flagId
+            ? {
+                ...f,
+                status: 'dismissed',
+                resolutionNote: 'Dismissed by engineer',
+              }
+            : f
+        ),
+      }));
+      return;
+    }
+
+    try {
+      const res = await resolveFlagApi(flagId, {
+        issueKey,
+        action: 'dismiss',
+      });
+      applyServerState(res.state);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to dismiss flag');
+    }
   };
 
-  const handleCaptureDecisionBlock = (input: {
+  const handleCaptureDecisionBlock = async (input: {
     rawText: string;
     sourceType: 'confluence-page' | 'jira-comment';
     sourceLabel: string;
     owner: string;
     components: string[];
   }) => {
-    const nextId = `D-${decisionCounter}`;
-    const parsed = parseDecisionBlocks(input.rawText, {
-      nextId,
-      sourceType: input.sourceType,
-      sourceLabel: input.sourceLabel,
-      sourceLink: 'https://your-site.atlassian.net/wiki/spaces/ENG/pages/captured',
-      owner: input.owner,
-      date: new Date().toISOString().slice(0, 10),
-      components: input.components,
-    });
-    if (parsed.length > 0) {
-      setDecisionCounter((c) => c + parsed.length);
-      setDecisions((prev) => [...parsed, ...prev]);
+    if (isDemoMode) {
+      const parsed = parseDecisionBlocks(input.rawText, {
+        nextId: `D-${demoDecisionCounter}`,
+        sourceType: input.sourceType,
+        sourceLabel: input.sourceLabel,
+        sourceLink: '#captured-decision',
+        owner: input.owner,
+        date: new Date().toISOString().slice(0, 10),
+        components: input.components,
+      });
+      if (parsed.length > 0) {
+        setDemoDecisionCounter((c) => c + parsed.length);
+        setDemoDecisions((prev) => [...parsed, ...prev]);
+      }
+      return;
+    }
+
+    try {
+      const res = await captureDecisionBlockApi(input);
+      applyServerState(res.state);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Failed to capture decision'
+      );
     }
   };
 
@@ -274,6 +444,12 @@ export default function App() {
     badge?: number;
   }> = [
     {
+      id: 'upload',
+      label: 'Data Upload',
+      icon: UploadCloud,
+      badge: processedDatasets.length > 0 ? processedDatasets.length : undefined,
+    },
+    {
       id: 'jira',
       label: 'Jira Issue Panel',
       icon: Ticket,
@@ -283,10 +459,10 @@ export default function App() {
       id: 'ledger',
       label: 'Decision Ledger',
       icon: Database,
-      badge: decisions.length,
+      badge: activeDecisions.length,
     },
     { id: 'rovo', label: 'Rovo: Trace the Why', icon: Bot },
-    { id: 'replay', label: 'Q3 Rework Replay', icon: History },
+    { id: 'replay', label: 'Historical Replay', icon: History },
     { id: 'forge', label: 'Forge App Spec', icon: Boxes },
   ];
 
@@ -315,15 +491,24 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
-              Seeded Dataset Active
-            </span>
+            {isDemoMode ? (
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
+                Developer Demo Mode (Isolated)
+              </span>
+            ) : activeDecisions.length > 0 || activeIssues.length > 0 ? (
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Live SQLite Data ({processedDatasets.length} datasets)
+              </span>
+            ) : (
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-300">
+                NO REAL DATA AVAILABLE — PLEASE UPLOAD A DATASET
+              </span>
+            )}
             <button
-              onClick={handleResetDemo}
+              onClick={toggleDemoMode}
               className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Demo
+              {isDemoMode ? 'Exit Demo Mode' : 'Developer Demo Mode'}
             </button>
           </div>
         </div>
@@ -364,34 +549,74 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {activeTab === 'jira' && (
-          <JiraIssueSimulator
-            issues={issues}
-            decisions={decisions}
-            flagsByIssue={flagsByIssue}
-            selectedIssueKey={selectedIssueKey}
-            onSelectIssue={setSelectedIssueKey}
-            onCreateIssue={handleCreateIssue}
-            onAddComment={handleAddComment}
-            onMarkIssueAsDecision={handleMarkIssueAsDecision}
-            onAmendTicket={handleAmendTicket}
-            onSupersedeDecision={handleSupersedeDecision}
-            onDismissFlag={handleDismissFlag}
-          />
+        {apiError && (
+          <div className="flex items-start gap-2.5 bg-rose-50 border border-rose-200 text-rose-900 rounded-xl p-4 text-xs">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">Backend Error:</span> {apiError}
+            </div>
+          </div>
         )}
 
-        {activeTab === 'ledger' && (
-          <DecisionLedgerView
-            decisions={decisions}
-            onCaptureDecisionBlock={handleCaptureDecisionBlock}
-          />
+        {loading ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-xs text-slate-600 flex items-center justify-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+            Loading persisted Decision Ledger from SQLite...
+          </div>
+        ) : (
+          <>
+            {activeTab === 'upload' && (
+              <DataUploadView
+                datasets={datasets}
+                integrations={integrations}
+                externalSyncLogs={externalSyncLogs}
+                onStateUpdated={applyServerState}
+              />
+            )}
+
+            {activeTab === 'jira' && (
+              <JiraIssueSimulator
+                issues={activeIssues}
+                decisions={activeDecisions}
+                flagsByIssue={activeFlagsByIssue}
+                selectedIssueKey={selectedIssueKey}
+                isDemoMode={isDemoMode}
+                onSelectIssue={setSelectedIssueKey}
+                onCreateIssue={handleCreateIssue}
+                onAddComment={handleAddComment}
+                onMarkIssueAsDecision={handleMarkIssueAsDecision}
+                onAmendTicket={handleAmendTicket}
+                onSupersedeDecision={handleSupersedeDecision}
+                onDismissFlag={handleDismissFlag}
+              />
+            )}
+
+            {activeTab === 'ledger' && (
+              <DecisionLedgerView
+                decisions={activeDecisions}
+                onCaptureDecisionBlock={handleCaptureDecisionBlock}
+              />
+            )}
+
+            {activeTab === 'rovo' && (
+              <RovoAgentPanel
+                decisions={activeDecisions}
+                isDemoMode={isDemoMode}
+              />
+            )}
+
+            {activeTab === 'replay' && (
+              <QuarterReplayView
+                issues={activeIssues}
+                decisions={activeDecisions}
+                datasets={datasets}
+                isDemoMode={isDemoMode}
+              />
+            )}
+
+            {activeTab === 'forge' && <ForgeArchitectureView />}
+          </>
         )}
-
-        {activeTab === 'rovo' && <RovoAgentPanel decisions={decisions} />}
-
-        {activeTab === 'replay' && <QuarterReplayView />}
-
-        {activeTab === 'forge' && <ForgeArchitectureView />}
       </main>
     </div>
   );
